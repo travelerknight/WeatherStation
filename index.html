@@ -13,7 +13,7 @@
 <meta name="referrer" content="no-referrer">
 <title>Private Weather</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#4fb3e8,#0b1726);--card:light-dark(#ffffff,#13243a);--ink:light-dark(#10223a,#eef4fb);--soft:light-dark(#5a6b80,#9fb2c8);--acc:#ff7a1a;--line:light-dark(#e3eaf2,#22364f);--hover:light-dark(#f2f6fa,#1a2f4a)}
+:root{color-scheme:light dark;--bg:light-dark(#4fb3e8,#0b1726);--card:light-dark(#ffffff,#13243a);--ink:light-dark(#10223a,#eef4fb);--soft:light-dark(#5a6b80,#9fb2c8);--acc:#ff7a1a;--line:light-dark(#e3eaf2,#22364f);--hover:light-dark(#f2f6fa,#1a2f4a);--rain:light-dark(#1f7fc0,#6cc4f5)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
 main{max-width:720px;margin:0 auto;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
@@ -51,12 +51,32 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 .grid div{border-top:1px solid var(--line);padding-top:6px}
 .grid b{display:block;font-size:18px}
 .hours{display:flex;gap:14px;overflow-x:auto;padding-bottom:6px}
-.hours div{flex:none;text-align:center;font-size:14px}
+.hours div{flex:none;text-align:center;font-size:14px;min-width:2.8em}
 .hours b{display:block;font-size:17px}
-.day{display:grid;grid-template-columns:4.5em 1fr 3em 6em;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.hours .amt{display:block;font-size:12px;color:var(--rain);min-height:1.4em}
+.day{display:grid;grid-template-columns:4.5em 1fr 3.8em 6em;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.day .pp{text-align:center;line-height:1.25}
+.day .pp .amt{display:block;font-size:12px;color:var(--rain)}
 .bar{height:6px;border-radius:3px;background:var(--line);position:relative}
 .bar i{position:absolute;top:0;bottom:0;border-radius:3px;background:linear-gradient(90deg,#4fb3e8,var(--acc))}
 .err{color:#d33}
+
+/* Weather alerts */
+.alert{border-radius:14px;margin-bottom:10px;color:#fff;overflow:hidden}
+.alert.extreme{background:#8e1b1b}
+.alert.severe{background:#c0392b}
+.alert.moderate{background:#d9771e}
+.alert.minor,.alert.unknown{background:#b88a00}
+.alert summary{list-style:none;cursor:pointer;padding:12px 14px;display:flex;gap:10px;align-items:flex-start}
+.alert summary::-webkit-details-marker{display:none}
+.alert .ic{font-size:20px;line-height:1.2}
+.alert .ev{font-weight:700;font-size:16px;display:block}
+.alert .when{font-size:13px;opacity:.9}
+.alert .more{margin-left:auto;font-size:13px;opacity:.85;white-space:nowrap}
+.alert[open] .more{display:none}
+.alert .body{padding:0 14px 14px;font-size:14px;white-space:pre-line;border-top:1px solid rgba(255,255,255,.25);padding-top:10px}
+.alert .body h4{margin:8px 0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;opacity:.85}
+
 footer{font-size:13px;color:light-dark(#10223a,#9fb2c8);padding:8px 4px 24px}
 footer a{color:inherit}
 </style>
@@ -80,12 +100,15 @@ footer a{color:inherit}
   </div>
 </div>
 
+<div id="alerts"></div>
 <div id="out"></div>
 
 <footer>
   No account, no ads, no trackers, no location access. Your saved places stay in this browser only.
-  The only connection made is to Open-Meteo (open-source weather service, no cookies) to fetch the forecast.
-  Weather data by <a href="https://open-meteo.com/" rel="noreferrer">Open-Meteo.com</a>.
+  Connections are made only to Open-Meteo (open-source weather service, no cookies) for the forecast, and to the
+  U.S. National Weather Service (weather.gov) for official watches and warnings. Alerts cover U.S. locations only.
+  Weather data by <a href="https://open-meteo.com/" rel="noreferrer">Open-Meteo.com</a>; alerts from the
+  <a href="https://www.weather.gov/" rel="noreferrer">National Weather Service</a>.
 </footer>
 </main>
 
@@ -102,6 +125,16 @@ const setCur = n => { try { n ? localStorage.setItem(CUR, n) : localStorage.remo
 const CODES = {0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Freezing fog',51:'Light drizzle',53:'Drizzle',55:'Heavy drizzle',56:'Freezing drizzle',57:'Freezing drizzle',61:'Light rain',63:'Rain',65:'Heavy rain',66:'Freezing rain',67:'Freezing rain',71:'Light snow',73:'Snow',75:'Heavy snow',77:'Snow grains',80:'Rain showers',81:'Rain showers',82:'Heavy showers',85:'Snow showers',86:'Heavy snow showers',95:'Thunderstorm',96:'Thunderstorm, hail',99:'Thunderstorm, hail'};
 const dirs = ['N','NE','E','SE','S','SW','W','NW'];
 const compass = d => dirs[Math.round(d / 45) % 8];
+
+/* Precipitation amounts (inches). Snow is shown as snow depth; rain as liquid. */
+const inch = v => v >= 1 ? v.toFixed(1) : v.toFixed(2).replace(/^0/, '');
+const amount = (liquid, snow) => {
+  liquid = liquid || 0; snow = snow || 0;
+  if (snow >= 0.1) return `❄ ${snow.toFixed(1)}″`;
+  if (liquid >= 0.01) return `${inch(liquid)}″`;
+  return '';
+};
+const sum = (arr, a, b) => arr.slice(a, b).reduce((s, v) => s + (v || 0), 0);
 
 /* ---------- Place picker ---------- */
 function current() {
@@ -150,7 +183,7 @@ $('menu').addEventListener('click', e => {
   const p = load();
   if (b.dataset.del != null) {
     const gone = p.splice(+b.dataset.del, 1)[0]; store(p);
-    if (gone && gone.name === getCur()) { setCur(p[0] ? p[0].name : null); p[0] ? show(p[0]) : ($('out').innerHTML = ''); }
+    if (gone && gone.name === getCur()) { setCur(p[0] ? p[0].name : null); p[0] ? show(p[0]) : ($('out').innerHTML = '', $('alerts').innerHTML = ''); }
     renderPicker();
     if (!p.length) openMenu(false);
     return;
@@ -182,34 +215,85 @@ $('results').addEventListener('click', e => {
   closeSearch(); renderPicker(); show(place);
 });
 
+/* ---------- Weather alerts (National Weather Service, U.S. only) ---------- */
+const SEV_ORDER = { Extreme: 0, Severe: 1, Moderate: 2, Minor: 3, Unknown: 4 };
+const alertIcon = ev => /winter|snow|blizzard|ice|freez|frost|wind chill|cold/i.test(ev) ? '❄️'
+  : /flood/i.test(ev) ? '🌊' : /wind/i.test(ev) ? '💨' : /thunder|tornado/i.test(ev) ? '⛈️'
+  : /heat/i.test(ev) ? '🌡️' : /fire|red flag|smoke/i.test(ev) ? '🔥' : /fog/i.test(ev) ? '🌫️' : '⚠️';
+const when = s => s ? new Date(s).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+
+let alertReq = 0;
+async function showAlerts(pl) {
+  const my = ++alertReq;
+  $('alerts').innerHTML = '';
+  try {
+    const r = await fetch(`https://api.weather.gov/alerts/active?point=${(+pl.lat).toFixed(4)},${(+pl.lon).toFixed(4)}`,
+      { headers: { Accept: 'application/geo+json' } });
+    if (!r.ok) return; // outside the U.S. or service unavailable — show nothing
+    const d = await r.json();
+    if (my !== alertReq) return; // user switched places while loading
+    const seen = new Set();
+    const list = (d.features || []).map(f => f.properties)
+      .filter(a => a.status === 'Actual' && a.messageType !== 'Cancel')
+      .filter(a => { const k = a.event + '|' + (a.ends || a.expires); if (seen.has(k)) return false; seen.add(k); return true; })
+      .sort((a, b) => (SEV_ORDER[a.severity] ?? 4) - (SEV_ORDER[b.severity] ?? 4));
+    $('alerts').innerHTML = list.map(a => {
+      const sev = (a.severity || 'Unknown').toLowerCase();
+      const from = when(a.onset || a.effective), to = when(a.ends || a.expires);
+      return `<details class="alert ${esc(sev)}">
+        <summary><span class="ic">${alertIcon(a.event)}</span>
+          <span><span class="ev">${esc(a.event)}</span><span class="when">${from ? esc(from) : ''}${to ? ' – ' + esc(to) : ''}</span></span>
+          <span class="more">Details ▾</span></summary>
+        <div class="body">${a.headline ? `<b>${esc(a.headline)}</b>` : ''}
+          ${a.description ? `<h4>What</h4>${esc(a.description.trim())}` : ''}
+          ${a.instruction ? `<h4>What to do</h4>${esc(a.instruction.trim())}` : ''}
+          <h4>Issued by</h4>${esc(a.senderName || 'National Weather Service')}</div>
+      </details>`;
+    }).join('');
+  } catch { /* alerts are best-effort; the forecast still shows */ }
+}
+
 /* ---------- Forecast ---------- */
 async function show(pl) {
+  showAlerts(pl);
   $('out').innerHTML = '<div class="card soft">Loading forecast…</div>';
   const u = `https://api.open-meteo.com/v1/forecast?latitude=${pl.lat}&longitude=${pl.lon}` +
     `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation` +
-    `&hourly=temperature_2m,precipitation_probability,weather_code` +
-    `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max` +
+    `&hourly=temperature_2m,precipitation_probability,precipitation,snowfall,weather_code` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,snowfall_sum,sunrise,sunset,uv_index_max` +
     `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=7`;
   try {
     const d = await (await fetch(u)).json();
     const c = d.current, dy = d.daily, h = d.hourly;
+    // Make sure snowfall is in inches even if the service returns centimetres
+    const toIn = (arr, unit) => /cm/.test(unit || '') ? arr.map(v => v == null ? v : v / 2.54) : arr;
+    h.snowfall = toIn(h.snowfall || [], d.hourly_units && d.hourly_units.snowfall);
+    dy.snowfall_sum = toIn(dy.snowfall_sum || [], d.daily_units && d.daily_units.snowfall_sum);
+    h.precipitation = h.precipitation || []; dy.precipitation_sum = dy.precipitation_sum || [];
     const t = s => new Date(s).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const start = h.time.findIndex(x => x >= c.time.slice(0, 13));
+    const start = Math.max(0, h.time.findIndex(x => x >= c.time.slice(0, 13)));
     const hrs = h.time.slice(start, start + 24).map((x, i) => {
       const j = start + i;
-      return `<div>${i ? new Date(x).toLocaleTimeString([], { hour: 'numeric' }) : 'Now'}<b>${Math.round(h.temperature_2m[j])}°</b><span class="soft">${h.precipitation_probability[j] ?? 0}%</span></div>`;
+      return `<div>${i ? new Date(x).toLocaleTimeString([], { hour: 'numeric' }) : 'Now'}<b>${Math.round(h.temperature_2m[j])}°</b><span class="soft">${h.precipitation_probability[j] ?? 0}%</span><span class="amt">${amount(h.precipitation[j], h.snowfall[j])}</span></div>`;
     }).join('');
+
+    // Expected totals over the next 24 hours
+    const rain24 = sum(h.precipitation, start, start + 24), snow24 = sum(h.snowfall, start, start + 24);
+    const next24 = snow24 >= 0.1 ? `❄ ${snow24.toFixed(1)}″ snow` : rain24 >= 0.01 ? `${inch(rain24)}″` : 'None';
+
     const lo = Math.min(...dy.temperature_2m_min), hi = Math.max(...dy.temperature_2m_max), span = (hi - lo) || 1;
     const days = dy.time.map((x, i) => {
       const name = i ? new Date(x + 'T12:00').toLocaleDateString([], { weekday: 'short' }) : 'Today';
       const a = (dy.temperature_2m_min[i] - lo) / span * 100, b = (dy.temperature_2m_max[i] - lo) / span * 100;
-      return `<div class="day"><span>${name}</span><span><span class="soft">${CODES[dy.weather_code[i]] || ''}</span><div class="bar"><i style="left:${a}%;right:${100 - b}%"></i></div></span><span class="soft">${dy.precipitation_probability_max[i] ?? 0}%</span><span style="text-align:right">${Math.round(dy.temperature_2m_min[i])}° / <b>${Math.round(dy.temperature_2m_max[i])}°</b></span></div>`;
+      return `<div class="day"><span>${name}</span><span><span class="soft">${CODES[dy.weather_code[i]] || ''}</span><div class="bar"><i style="left:${a}%;right:${100 - b}%"></i></div></span><span class="pp"><span class="soft">${dy.precipitation_probability_max[i] ?? 0}%</span><span class="amt">${amount(dy.precipitation_sum[i], dy.snowfall_sum[i])}</span></span><span style="text-align:right">${Math.round(dy.temperature_2m_min[i])}° / <b>${Math.round(dy.temperature_2m_max[i])}°</b></span></div>`;
     }).join('');
     $('out').innerHTML = `
       <div class="card">
         <div class="row" style="gap:16px"><span class="big">${Math.round(c.temperature_2m)}°</span>
           <span><b style="font-size:20px">${CODES[c.weather_code] || ''}</b><br><span class="soft">Feels like ${Math.round(c.apparent_temperature)}° · H ${Math.round(dy.temperature_2m_max[0])}° L ${Math.round(dy.temperature_2m_min[0])}°</span></span></div>
         <div class="grid">
+          <div><span class="soft">Chance of precip</span><b>${dy.precipitation_probability_max[0] ?? 0}% today</b></div>
+          <div><span class="soft">Expected next 24h</span><b>${next24}</b></div>
           <div><span class="soft">Wind</span><b>${Math.round(c.wind_speed_10m)} mph ${compass(c.wind_direction_10m)}</b></div>
           <div><span class="soft">Gusts</span><b>${Math.round(c.wind_gusts_10m)} mph</b></div>
           <div><span class="soft">Humidity</span><b>${c.relative_humidity_2m}%</b></div>
@@ -218,8 +302,8 @@ async function show(pl) {
           <div><span class="soft">Sunset</span><b>${t(dy.sunset[0])}</b></div>
         </div>
       </div>
-      <div class="card"><div class="soft" style="margin-bottom:8px">Next 24 hours · temp and chance of precipitation</div><div class="hours">${hrs}</div></div>
-      <div class="card"><div class="soft">7-day forecast</div>${days}</div>`;
+      <div class="card"><div class="soft" style="margin-bottom:8px">Next 24 hours · temp, chance and amount of precipitation</div><div class="hours">${hrs}</div></div>
+      <div class="card"><div class="soft">7-day forecast · chance and expected amount (❄ = snow)</div>${days}</div>`;
   } catch { $('out').innerHTML = '<div class="card err">Couldn\'t load the forecast. Check your connection and try again.</div>'; }
 }
 
